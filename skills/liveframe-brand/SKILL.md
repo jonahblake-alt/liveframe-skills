@@ -11,15 +11,15 @@ Tell the user first: only LiveFrame-approved brand accounts can send requests, a
 
 ## Tool Choice: CLI vs Workspace Remote MCP
 
-### Use the `liveframe` CLI (`npx liveframe ...`) for offline math, public reads, and brief links
-No brand token is required:
-- Inspect CLI capabilities and limits: `npx liveframe capabilities --json`
-- Calculate exact brand fees offline: `npx liveframe pricing --videos <n> --rate <usd> [--creators <n>] [--plan payg|workspace|compare] --json`
-- Look up a public creator pass: `npx liveframe creator @handle --json`
-- Browse active public campaigns for format reference: `npx liveframe discover --limit 10 --json`
-- Validate and build a prefilled creator request link: `npx liveframe brand brief-link --to <handle> --what <desc> --videos <n> --pay <usd> --due <YYYY-MM-DD> [--posts creator|brand|both] [--ads <0-365>] [--paid <0-90>] [--dry-run] --json`
-- Check Workspace MCP status and setup commands: `npx liveframe mcp status --side workspace --json`
-- Read latest public LiveFrame agent documentation: `npx liveframe skill --side brand --json`
+### Use the `liveframe` CLI (`npx -y github:jonahblake-alt/liveframe-skills ...`) for offline math, public reads, and brief links
+No brand token is required (if `git` is unavailable, substitute `https://github.com/jonahblake-alt/liveframe-skills/archive/refs/heads/main.tar.gz`):
+- Inspect CLI capabilities and limits: `npx -y github:jonahblake-alt/liveframe-skills capabilities --json`
+- Calculate exact brand fees offline: `npx -y github:jonahblake-alt/liveframe-skills pricing --videos <n> --rate <usd> [--creators <n>] [--plan payg|workspace|compare] --json`
+- Look up a public creator pass: `npx -y github:jonahblake-alt/liveframe-skills creator @handle --json`
+- Browse active public campaigns for format reference: `npx -y github:jonahblake-alt/liveframe-skills discover --limit 10 --json`
+- Validate and build a prefilled creator request link: `npx -y github:jonahblake-alt/liveframe-skills brand brief-link --to <handle> --what <desc> --videos <n> --pay <usd> --due <YYYY-MM-DD> [--posts creator|brand|both] [--ads <0-365>] [--paid <0-90>] [--ref <code>] [--dry-run] --json`
+- Check Workspace MCP status and setup commands: `npx -y github:jonahblake-alt/liveframe-skills mcp status --side workspace --json`
+- Read latest public LiveFrame agent documentation: `npx -y github:jonahblake-alt/liveframe-skills skill --side brand --json`
 
 ### Use Workspace Remote MCP (`https://liveframe.ai/api/workspace/mcp`) for Workspace operations
 Requires an active LiveFrame Workspace subscription (`$149` every 30 days plus `5%`) and OAuth 2.1 authorization:

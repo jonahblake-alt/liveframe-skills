@@ -1,0 +1,35 @@
+{
+  "name": "liveframe",
+  "version": "0.1.0",
+  "description": "Agent-friendly CLI for LiveFrame creator brand deals, open campaigns, pricing, and briefs",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://liveframe.ai",
+  "bin": {
+    "liveframe": "./bin/liveframe.mjs"
+  },
+  "exports": {
+    ".": "./src/cli.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/cli.test.mjs"
+  },
+  "keywords": [
+    "liveframe",
+    "creator",
+    "ugc",
+    "clipping",
+    "brand-deals",
+    "mcp",
+    "cli",
+    "agents"
+  ]
+}

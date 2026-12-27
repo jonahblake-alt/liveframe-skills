@@ -1,6 +1,27 @@
-# LiveFrame Official Agent Skills Pack
+# LiveFrame Official Agent Skills & CLI
 
-Official Agent Skills for using LiveFrame with AI coding agents and assistants alongside the `liveframe` CLI (`npx liveframe`) and LiveFrame Remote MCP servers.
+Official Agent Skills and zero-dependency CLI for using LiveFrame with AI coding agents and assistants alongside LiveFrame Remote MCP servers.
+
+## Run the CLI Immediately (Zero Install)
+
+```bash
+npx -y github:jonahblake-alt/liveframe-skills capabilities --json
+npx -y github:jonahblake-alt/liveframe-skills discover --json
+npx -y github:jonahblake-alt/liveframe-skills pricing --videos 3 --rate 150 --json
+```
+
+Without `git` installed (direct HTTPS tarball):
+
+```bash
+npx -y https://github.com/jonahblake-alt/liveframe-skills/archive/refs/heads/main.tar.gz capabilities --json
+```
+
+Or install globally:
+
+```bash
+npm install -g github:jonahblake-alt/liveframe-skills
+liveframe capabilities --json
+```
 
 ## Included Skills
 
@@ -14,14 +35,14 @@ Official Agent Skills for using LiveFrame with AI coding agents and assistants a
 Install both skills from the repository package:
 
 ```bash
-npx skills add liveframe/liveframe-skills
+npx skills add jonahblake-alt/liveframe-skills
 ```
 
 Or install a single skill:
 
 ```bash
-npx skills add liveframe/liveframe-skills --skill liveframe-creator
-npx skills add liveframe/liveframe-skills --skill liveframe-brand
+npx skills add jonahblake-alt/liveframe-skills --skill liveframe-creator
+npx skills add jonahblake-alt/liveframe-skills --skill liveframe-brand
 ```
 
 ## Setup by Agent Host
@@ -29,7 +50,7 @@ npx skills add liveframe/liveframe-skills --skill liveframe-brand
 ### Claude Code
 1. Install the skills:
    ```bash
-   npx skills add liveframe/liveframe-skills -a claude-code
+   npx skills add jonahblake-alt/liveframe-skills -a claude-code
    ```
 2. Optional: connect Remote MCP for authenticated creator or brand workspace actions:
    ```bash
@@ -44,7 +65,7 @@ npx skills add liveframe/liveframe-skills --skill liveframe-brand
 ### OpenAI Codex
 1. Install the skills:
    ```bash
-   npx skills add liveframe/liveframe-skills -a codex
+   npx skills add jonahblake-alt/liveframe-skills -a codex
    ```
 2. Optional: connect Remote MCP:
    ```bash
@@ -60,27 +81,28 @@ npx skills add liveframe/liveframe-skills --skill liveframe-brand
 ### Cursor
 1. Install the skills into Cursor:
    ```bash
-   npx skills add liveframe/liveframe-skills -a cursor
+   npx skills add jonahblake-alt/liveframe-skills -a cursor
    ```
 2. Verify the CLI is reachable from Cursor's terminal:
    ```bash
-   npx liveframe capabilities --json
+   npx -y github:jonahblake-alt/liveframe-skills capabilities --json
    ```
 
 ### Google Antigravity
 1. Install the skills into Antigravity's skills directory (`~/.agents/skills/` or workspace `.agents/skills/`):
    ```bash
-   npx skills add liveframe/liveframe-skills -a antigravity
+   npx skills add jonahblake-alt/liveframe-skills -a antigravity
    ```
    Or copy `skills/liveframe-creator/` and `skills/liveframe-brand/` directly into `.agents/skills/`.
 2. Verify the CLI works:
    ```bash
-   npx liveframe capabilities --json
+   npx -y github:jonahblake-alt/liveframe-skills capabilities --json
    ```
 
 ## Companion CLI and Documentation
 
-- CLI package: `packages/liveframe-cli` (`npx liveframe`)
+- CLI binary (included in this repo): `npx -y github:jonahblake-alt/liveframe-skills`
+- Developer portal & OpenAPI 3.1 spec: `https://liveframe.ai/developers` and `https://liveframe.ai/openapi.json`
 - Creator Remote MCP: `https://liveframe.ai/api/creator/mcp` (connect guide: `https://liveframe.ai/connect/creator`)
 - Workspace Remote MCP: `https://liveframe.ai/api/workspace/mcp` (pricing: `https://liveframe.ai/pricing`)
 - Public agent docs: `https://liveframe.ai/skill.md` and `https://liveframe.ai/llms.txt`

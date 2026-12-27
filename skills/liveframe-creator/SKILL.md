@@ -13,14 +13,14 @@ Always call their LiveFrame profile a **pass**, never a "card", so creators neve
 
 Choose the lightest, safest tool for the task:
 
-### Use the `liveframe` CLI (`npx liveframe ...`) for public and offline tasks
-No account or token is required:
-- Inspect CLI schema and allowlists: `npx liveframe capabilities --json`
-- Browse active public campaigns: `npx liveframe discover --platform tiktok --limit 10 --json`
-- Look up a public creator pass: `npx liveframe creator @handle --json`
-- Build a validated prefilled onboarding link: `npx liveframe creator draft-link --platform <p> --handle <h> --yes <csv> [--no <csv>] [--from <CC>] [--price <usd>] --json`
-- Check Creator MCP availability and connect steps: `npx liveframe mcp status --side creator --json`
-- Read the latest public LiveFrame agent guide: `npx liveframe skill --side creator --json`
+### Use the `liveframe` CLI (`npx -y github:jonahblake-alt/liveframe-skills ...`) for public and offline tasks
+No account or token is required (if `git` is unavailable, substitute `https://github.com/jonahblake-alt/liveframe-skills/archive/refs/heads/main.tar.gz`):
+- Inspect CLI schema and allowlists: `npx -y github:jonahblake-alt/liveframe-skills capabilities --json`
+- Browse active public campaigns: `npx -y github:jonahblake-alt/liveframe-skills discover --platform tiktok --limit 10 --json`
+- Look up a public creator pass: `npx -y github:jonahblake-alt/liveframe-skills creator @handle --json`
+- Build a validated prefilled onboarding link: `npx -y github:jonahblake-alt/liveframe-skills creator draft-link --platform <p> --handle <h> --yes <csv> [--no <csv>] [--from <CC>] [--price <usd>] [--ref <code>] --json`
+- Check Creator MCP availability and connect steps: `npx -y github:jonahblake-alt/liveframe-skills mcp status --side creator --json`
+- Read the latest public LiveFrame agent guide: `npx -y github:jonahblake-alt/liveframe-skills skill --side creator --json`
 
 ### Use Creator Remote MCP (`https://liveframe.ai/api/creator/mcp`) for authenticated creator actions
 Use MCP only after the creator connects their own LiveFrame account via OAuth 2.1:
