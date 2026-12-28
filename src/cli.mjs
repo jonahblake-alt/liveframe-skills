@@ -15,7 +15,7 @@ import {
 import { buildBrandBriefLink, buildCreatorDraftLink } from './links.mjs';
 import { calculatePricing, parsePositiveInt } from './pricing.mjs';
 
-const BOOLEAN_FLAGS = new Set(['json', 'human', 'dry-run', 'help', 'version']);
+const BOOLEAN_FLAGS = new Set(['json', 'human', 'dry-run', 'help', 'version', 'refresh']);
 const VALUE_FLAGS = new Set([
   'fields',
   'limit',
@@ -44,6 +44,15 @@ const VALUE_FLAGS = new Set([
   'country',
   'side',
   'ref',
+  'token',
+  'kind',
+  'title',
+  'hook',
+  'headline',
+  'body',
+  'cta',
+  'deliverables',
+  'forbidden',
 ]);
 const FORBIDDEN_SECRET_FLAGS = new Set([
   'email',
@@ -55,9 +64,348 @@ const FORBIDDEN_SECRET_FLAGS = new Set([
   'bank',
   'card',
   'ssn',
-  'token',
   'secret',
 ]);
+
+const LOCAL_GUARANTEE_PATTERNS = [
+  { label: 'guaranteed multiplier claim', re: /\bguaranteed\s+\d+\s*x\b/i },
+  { label: '100% risk free claim', re: /\b100%\s*risk[\s-]*free\b/i },
+  { label: 'guaranteed outcome claim', re: /\bguaranteed\s+(results|returns|income|profit|views|sales|growth|money)\b/i },
+  { label: 'medical cure claim', re: /\b(cures?|cured|curing)\b/i },
+  { label: 'get rich overnight claim', re: /\bget\s+rich\s+(overnight|fast|quick)\b/i },
+  { label: 'zero risk claim', re: /\b(zero|no)\s+risk\s+at\s+all\b/i },
+  { label: 'instant miracle claim', re: /\binstant\s+miracle\b/i },
+];
+
+const LOCAL_VAGUE_HOOK_PATTERNS = [
+  /\bcheck\s+this\s+out\b/i,
+  /\bamazing\s+product\b/i,
+  /\bbest\s+ever\b/i,
+  /\bgame\s+changer\b/i,
+  /\bclick\s+here\b/i,
+  /\bnew\s+post\b/i,
+  /\bawesome\s+(brand|app|product|tool)\b/i,
+];
+
+const LOCAL_CTA_VERBS_RE = /\b(try|start|shop|get|claim|download|sign\s+up|join|book|learn|visit|watch|comment|dm|save|share|grab|test|explore|see|compare|switch|click|tap|link\s+in\s+bio|use\s+code|order|subscribe|follow|configure|buy|apply|register)\b/i;
+const LOCAL_SPECIFIC_HOOK_RE = /\b(how|why|stop|instead|before|after|under|without|tested|built|saved|switched|compare|real|mistake|secret|step|minutes|seconds|days|hours|cost|price|free)\b/i;
+const LOCAL_PLATFORM_DISPLAY_NAMES = Object.freeze({
+  tiktok: 'TikTok',
+  youtube: 'YouTube',
+  yt: 'YouTube',
+  instagram: 'Instagram',
+  ig: 'Instagram',
+  meta: 'Meta',
+  facebook: 'Facebook',
+  fb: 'Facebook',
+  x: 'X',
+  twitter: 'X',
+  twitch: 'Twitch',
+  kick: 'Kick',
+  other: 'Other',
+});
+
+function pluralLocal(n, singular, pluralWord = `${singular}s`) {
+  return Number(n) === 1 ? singular : pluralWord;
+}
+
+function joinListLocal(items) {
+  if (items.length <= 1) return items[0] || '';
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
+}
+
+function formatPlatformLocal(platform) {
+  const raw = cleanTextLocal(platform, 40);
+  if (!raw) return '';
+  const mapped = LOCAL_PLATFORM_DISPLAY_NAMES[raw.toLowerCase()];
+  if (mapped) return mapped;
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
+}
+
+function setTrimmedArg(target, key, raw) {
+  if (raw === undefined || raw === null) return;
+  const trimmed = String(raw).trim();
+  if (trimmed) target[key] = trimmed;
+}
+
+function stripDashesLocal(value) {
+  return String(value ?? '').replace(/[\u2013\u2014]/g, '-');
+}
+
+function cleanTextLocal(value, maxLen) {
+  const s = stripDashesLocal(typeof value === 'string' ? value : '')
+    .replace(/\r\n?/g, '\n')
+    .trim();
+  return s.length > maxLen ? s.slice(0, maxLen).trim() : s;
+}
+
+function clampLocal(n, lo, hi) {
+  return Math.max(lo, Math.min(hi, n));
+}
+
+function scoreHookAndBriefLocal(input, forbiddenClaims = []) {
+  const req = input && typeof input === 'object' ? input : {};
+  const subjectKind = ['brief', 'hook', 'ad_variant'].includes(req.subject_kind)
+    ? req.subject_kind
+    : 'hook';
+  const title = cleanTextLocal(req.title, 300);
+  const hook = cleanTextLocal(req.hook, 500);
+  const headline = cleanTextLocal(req.headline, 300);
+  const body = cleanTextLocal(req.body, 4000);
+  const cta = cleanTextLocal(req.cta, 300);
+  const platformRaw = cleanTextLocal(req.platform, 40);
+  const deliverables = cleanTextLocal(req.deliverables, 2000);
+  const claims = Array.isArray(forbiddenClaims)
+    ? [...new Set(forbiddenClaims.map((c) => cleanTextLocal(c, 200)).filter(Boolean))]
+    : [];
+
+  const combinedText = [title, hook, headline, body, cta, deliverables].filter(Boolean).join(' ');
+  const combinedLower = combinedText.toLowerCase();
+  const blockers = [];
+  const fixes = [];
+  const matchedForbiddenClaims = [];
+
+  let complianceScore = 25;
+  for (const claim of claims) {
+    if (combinedLower.includes(claim.toLowerCase())) {
+      matchedForbiddenClaims.push(claim);
+    }
+  }
+  if (matchedForbiddenClaims.length > 0) {
+    complianceScore = 0;
+    blockers.push(`Contains forbidden claim: ${matchedForbiddenClaims.join(', ')}.`);
+    fixes.push(`Remove forbidden claims (${matchedForbiddenClaims.join(', ')}) and replace them with approved product facts.`);
+  }
+  const baselineHits = [];
+  for (const pattern of LOCAL_GUARANTEE_PATTERNS) {
+    if (pattern.re.test(combinedText)) baselineHits.push(pattern.label);
+  }
+  if (baselineHits.length > 0) {
+    complianceScore = Math.max(0, complianceScore - 15);
+    fixes.push(`Replace unverified guarantee language (${baselineHits.join(', ')}) with specific, verifiable proof.`);
+  }
+  const complianceStatus = matchedForbiddenClaims.length > 0 ? 'fail' : complianceScore >= 20 ? 'pass' : 'warn';
+  const complianceNote = matchedForbiddenClaims.length > 0
+    ? `Blocked by ${matchedForbiddenClaims.length} forbidden claim ${pluralLocal(matchedForbiddenClaims.length, 'match', 'matches')}.`
+    : baselineHits.length > 0
+      ? `Flagged risky guarantee language: ${baselineHits.join(', ')}.`
+      : 'No forbidden claims or unverified guarantees detected.';
+
+  const opening = hook || headline || title || body.split(/[.!?\n]/)[0].trim();
+  const openingWords = opening ? opening.split(/\s+/).filter(Boolean) : [];
+  let hookScore = 0;
+  let hookNote = '';
+  if (!opening) {
+    hookNote = 'Missing opening hook or headline.';
+    fixes.push('Write a concrete opening hook (4 to 18 words) stating the problem, proof, or payoff up front.');
+  } else {
+    if (openingWords.length >= 4 && openingWords.length <= 18) hookScore += 10;
+    else if (openingWords.length >= 2 && openingWords.length <= 28) {
+      hookScore += 6;
+      fixes.push(
+        openingWords.length < 4
+          ? 'Expand the opening hook to 4 to 18 words so the value proposition is clear.'
+          : 'Tighten the opening hook to under 18 words so viewers grasp the angle in the first 2 seconds.'
+      );
+    } else {
+      hookScore += 2;
+      fixes.push('Rewrite the opening hook into a punchy 4 to 18 word line.');
+    }
+    const hasNumber = /\d/.test(opening);
+    const hasSpecificCue = LOCAL_SPECIFIC_HOOK_RE.test(opening);
+    const hasDirectAddress = /\b(you|your|we|i|my)\b|\?/i.test(opening);
+    if (hasNumber) hookScore += 5;
+    if (hasSpecificCue) hookScore += 4;
+    if (hasDirectAddress) hookScore += 3;
+    if (!hasNumber && !hasSpecificCue) {
+      fixes.push('Add a concrete number, timeframe, or specific outcome to make the opening hook stand out.');
+    }
+    const lettersOnly = opening.replace(/[^a-zA-Z]/g, '');
+    const upperOnly = opening.replace(/[^A-Z]/g, '');
+    const tooMuchCaps = lettersOnly.length >= 8 && upperOnly.length / lettersOnly.length > 0.65;
+    if (!tooMuchCaps) hookScore += 3;
+    else fixes.push('Avoid all-caps hooks; use natural sentence case for better readability.');
+    if (LOCAL_VAGUE_HOOK_PATTERNS.some((re) => re.test(opening))) {
+      hookScore = Math.max(2, hookScore - 8);
+      fixes.push('Replace generic hype phrasing with a concrete user problem or real product proof.');
+    }
+    hookScore = clampLocal(hookScore, 0, 25);
+    hookNote = hookScore >= 19
+      ? `Clear ${openingWords.length}-word opening with concrete specificity.`
+      : `Opening (${openingWords.length} ${pluralLocal(openingWords.length, 'word')}) could be sharper and more specific.`;
+  }
+  const hookStatus = hookScore >= 19 ? 'pass' : hookScore >= 12 ? 'warn' : 'fail';
+
+  const knowledgeUsed = claims.length > 0;
+  const brandScore = 12;
+  const brandStatus = 'warn';
+  const brandNote = knowledgeUsed
+    ? 'Checked against supplied local forbidden claims. Connect Workspace to check against your saved Brand Knowledge Hub.'
+    : 'Brand Knowledge Hub not connected. Pass LIVEFRAME_WORKSPACE_TOKEN or LIVEFRAME_TOKEN to verify brand facts and rules.';
+  if (!knowledgeUsed) {
+    fixes.push('Complete your Brand Knowledge Hub or pass --forbidden for custom claim checks.');
+  }
+
+  let ctaScore = 0;
+  const hasExplicitCta = cta.length > 0;
+  const ctaTooLong = hasExplicitCta && cta.length > 80;
+  const briefCtaText = [cta, body, deliverables, title].filter(Boolean).join(' ');
+  const hasBriefCta = subjectKind === 'brief' && (hasExplicitCta || LOCAL_CTA_VERBS_RE.test(briefCtaText));
+  const hasActionInBody = subjectKind === 'brief'
+    ? hasBriefCta
+    : LOCAL_CTA_VERBS_RE.test([cta, body, hook].filter(Boolean).join(' '));
+
+  if (subjectKind === 'brief') {
+    if (ctaTooLong) {
+      ctaScore += 5;
+      fixes.push('Shorten the CTA to 80 characters or fewer so it fits ad button and caption limits.');
+    } else if (hasBriefCta) {
+      ctaScore += 9;
+    } else {
+      fixes.push('Add one clear call to action telling viewers what to do next.');
+    }
+  } else if (hasExplicitCta && !ctaTooLong) {
+    ctaScore += 9;
+  } else if (ctaTooLong) {
+    ctaScore += 5;
+    fixes.push('Shorten the CTA to 80 characters or fewer so it fits ad button and caption limits.');
+  } else if (hasActionInBody) {
+    ctaScore += 5;
+    fixes.push('Set an explicit CTA field so the viewer action is unmistakable.');
+  } else {
+    fixes.push('Add one clear call to action telling viewers what to do next.');
+  }
+
+  let platformFitOk = true;
+  const platformKey = platformRaw.toLowerCase();
+  const platformLabel = formatPlatformLocal(platformRaw);
+  if (!platformKey) {
+    ctaScore += 3;
+    fixes.push('Select a target platform so length and creative guardrails can be checked.');
+  } else {
+    const tooLongForX = platformKey === 'x' && combinedText.length > 280;
+    const tooLongHookYt = platformKey === 'youtube' && opening.length > 100;
+    const tooLongMetaHeadline = (platformKey === 'meta' || platformKey === 'instagram') && headline.length > 125;
+    const tooLongAdPrimary = subjectKind === 'ad_variant' && body.length > 1000;
+    if (tooLongForX || tooLongHookYt || tooLongMetaHeadline || tooLongAdPrimary) {
+      platformFitOk = false;
+      ctaScore += 2;
+      fixes.push(`Trim copy to match ${platformLabel} length guardrails.`);
+    } else {
+      ctaScore += 6;
+    }
+  }
+  ctaScore = clampLocal(ctaScore, 0, 15);
+  const ctaStatus = ctaScore >= 12 ? 'pass' : ctaScore >= 8 ? 'warn' : 'fail';
+  const ctaPresent = subjectKind === 'brief' ? hasBriefCta : hasExplicitCta;
+  let ctaNote = '';
+  if (ctaScore >= 12 && platformFitOk && platformKey) {
+    ctaNote = `Clear CTA and copy length fits ${platformLabel} guardrails.`;
+  } else if (!ctaPresent && !hasActionInBody) {
+    ctaNote = platformKey
+      ? 'No clear call to action detected.'
+      : 'No clear call to action detected. Specify a target platform to check length guardrails.';
+  } else if (!platformFitOk) {
+    ctaNote = `Copy exceeds recommended ${platformLabel} length limits.`;
+  } else if (ctaTooLong) {
+    ctaNote = platformKey
+      ? 'Shorten the CTA to 80 characters or fewer.'
+      : 'Shorten the CTA to 80 characters or fewer and specify a target platform.';
+  } else if (!platformKey) {
+    ctaNote = ctaPresent
+      ? 'Clear CTA detected. Specify a target platform to check length guardrails.'
+      : 'Add a concise CTA and specify a target platform.';
+  } else {
+    ctaNote = 'Set an explicit CTA field so the viewer action is unmistakable.';
+  }
+
+  let rightsScore = 0;
+  let rightsStatus = 'pass';
+  let rightsNote = '';
+  if (subjectKind === 'ad_variant') {
+    rightsScore = 8;
+    rightsStatus = 'warn';
+    rightsNote = 'No creator license attached. Confirm brand-owned footage or attach a cleared creator asset before running paid ads.';
+    fixes.push('Attach a rights-cleared creator asset or confirm this variant uses brand-owned footage.');
+  } else if (subjectKind === 'brief') {
+    let briefPts = 0;
+    const missingBriefParts = [];
+    if (deliverables.length >= 10) briefPts += 6;
+    else {
+      missingBriefParts.push('deliverables');
+      fixes.push('Specify clear deliverables (format, count, and length) in the brief.');
+    }
+    if (body.length >= 40) briefPts += 5;
+    else {
+      missingBriefParts.push('filming details');
+      fixes.push('Expand the brief body with key talking points and what creators should show on camera.');
+    }
+    if (platformRaw) briefPts += 4;
+    else missingBriefParts.push('a target platform');
+    rightsScore = clampLocal(briefPts, 0, 15);
+    rightsStatus = rightsScore >= 12 ? 'pass' : rightsScore >= 8 ? 'warn' : 'fail';
+    rightsNote = missingBriefParts.length === 0
+      ? 'Brief includes deliverables, creative direction, and target platform.'
+      : `Brief is missing ${joinListLocal(missingBriefParts)}.`;
+  } else {
+    let hookReadyPts = 9;
+    const missingHookParts = [];
+    if (body.length >= 20) hookReadyPts += 3;
+    else missingHookParts.push('a short body angle');
+    if (platformRaw) hookReadyPts += 3;
+    else missingHookParts.push('a target platform');
+    rightsScore = clampLocal(hookReadyPts, 0, 15);
+    rightsStatus = rightsScore >= 12 ? 'pass' : 'warn';
+    rightsNote = missingHookParts.length === 0
+      ? 'Hook is paired with context and platform framing.'
+      : `Pair this hook with ${joinListLocal(missingHookParts)} before filming.`;
+  }
+
+  const rawScore = clampLocal(complianceScore + hookScore + brandScore + ctaScore + rightsScore, 0, 100);
+  let totalScore = rawScore;
+  let grade = 'needs_work';
+  let scoreCappedReason = null;
+  if (blockers.length > 0) {
+    grade = 'blocked';
+    if (rawScore > 35) {
+      totalScore = 35;
+      scoreCappedReason = blockers.length === 1
+        ? 'Capped at 35 while a hard blocker is active.'
+        : `Capped at 35 while ${blockers.length} hard blockers are active.`;
+    }
+  } else if (totalScore >= 75) {
+    grade = 'ready';
+  }
+  const summary = grade === 'blocked'
+    ? `Blocked (${totalScore}/100): resolve ${blockers.length} ${pluralLocal(blockers.length, 'blocker')} before approving or launching.`
+    : grade === 'ready'
+      ? `Ready to test (${totalScore}/100): clear hook, clean compliance, and solid alignment.`
+      : `Needs work (${totalScore}/100): tighten the flagged areas before putting budget behind this draft.`;
+
+  return {
+    score: totalScore,
+    grade,
+    score_capped_reason: scoreCappedReason,
+    summary: stripDashesLocal(summary),
+    breakdown: [
+      { key: 'compliance', label: 'Compliance & Claims', score: complianceScore, max_score: 25, status: complianceStatus, note: stripDashesLocal(complianceNote) },
+      { key: 'hook_clarity', label: 'Hook Clarity', score: hookScore, max_score: 25, status: hookStatus, note: stripDashesLocal(hookNote) },
+      { key: 'brand_alignment', label: 'Brand Alignment', score: brandScore, max_score: 20, status: brandStatus, note: stripDashesLocal(brandNote) },
+      { key: 'cta_platform_fit', label: 'CTA & Platform Fit', score: ctaScore, max_score: 15, status: ctaStatus, note: stripDashesLocal(ctaNote) },
+      { key: 'rights_readiness', label: 'Rights & Readiness', score: rightsScore, max_score: 15, status: rightsStatus, note: stripDashesLocal(rightsNote) },
+    ],
+    blockers: blockers.map(stripDashesLocal),
+    fixes: [...new Set(fixes.map(stripDashesLocal))],
+    matched_forbidden_claims: matchedForbiddenClaims,
+    knowledge_used: knowledgeUsed,
+    used_llm: false,
+  };
+}
+
+function resolveWorkspaceToken(flags, env) {
+  return String(flags.token || env.LIVEFRAME_WORKSPACE_TOKEN || env.LIVEFRAME_TOKEN || '').trim();
+}
 
 function parseArgv(argv) {
   const positionals = [];
@@ -383,8 +731,15 @@ function buildHelpText(topic) {
       'Rules: $50 total min, $10/video min, $25,000 max, 1-20 videos, due >= 3 days away, no links/emails/phones in --what.',
     ].join('\n');
   }
+  if (topic === 'brand precheck') {
+    return [
+      'Usage: liveframe brand precheck [--kind brief|hook|ad_variant] [--title <t>] [--hook <h>] [--headline <h>] [--body <b>] [--cta <c>] [--platform <p>] [--deliverables <d>] [--forbidden <csv>] [--token <tok>] [--dry-run]',
+      '',
+      'Score a brief, opening hook, or ad variant locally with zero auth, or against your live Brand Knowledge Hub when LIVEFRAME_WORKSPACE_TOKEN, LIVEFRAME_TOKEN, or --token is supplied.',
+    ].join('\n');
+  }
   return [
-    `liveframe v${PKG_VERSION} - Agent-friendly CLI for LiveFrame creator brand deals, open campaigns, pricing, and briefs`,
+    `liveframe v${PKG_VERSION} - Agent-friendly CLI for LiveFrame creator brand deals, open campaigns, pricing, briefs, and brand intelligence`,
     '',
     'Commands:',
     '  liveframe capabilities',
@@ -393,7 +748,10 @@ function buildHelpText(topic) {
     '  liveframe creator draft-link --platform <p> --handle <h> --yes <csv> [--no <csv>] [--from <CC>] [--price <usd>]',
     '  liveframe pricing --videos <n> --rate <usd> [--creators <n>] [--plan payg|workspace|compare]',
     '  liveframe brand brief-link --to <handle> --what <desc> --videos <n> --pay <usd> --due <YYYY-MM-DD> [--posts ...] [--ads ...] [--paid ...] [--dry-run]',
-    '  liveframe brand creators search [--niche <x>] [--country <cc>] [--limit <n>] [--dry-run]',
+    '  liveframe brand creators search [--niche <x>] [--country <cc>] [--platform <p>] [--limit <n>] [--dry-run]',
+    '  liveframe brand knowledge [--token <tok>] [--dry-run]',
+    '  liveframe brand strategy [--refresh] [--token <tok>] [--dry-run]',
+    '  liveframe brand precheck [--kind brief|hook|ad_variant] [--hook <h>] [--body <b>] [--cta <c>] [--platform <p>] [--forbidden <csv>]',
     '  liveframe skill [--side creator|brand|all]',
     '  liveframe mcp status [--side creator|workspace|all]',
     '  liveframe login [--side creator|brand]',
@@ -513,9 +871,29 @@ function formatHuman(commandKey, data) {
       .filter(Boolean)
       .join('\n') || JSON.stringify(data, null, 2);
   }
-  if (commandKey === 'brand creators search') {
+  if (commandKey === 'brand creators search' || commandKey === 'brand knowledge' || commandKey === 'brand strategy') {
     if (data.dry_run) {
       return `Dry run Workspace MCP call to ${data.mcp_endpoint} (token redacted).`;
+    }
+    return JSON.stringify(data, null, 2);
+  }
+  if (commandKey === 'brand precheck') {
+    if (data.dry_run) {
+      return [
+        `Dry run Workspace MCP precheck call to ${data.mcp_endpoint} (token redacted).`,
+        ...(data.warnings || []).map((w) => `Warning: ${w}`),
+      ].join('\n');
+    }
+    const p = data.precheck || data.result?.structuredContent?.precheck;
+    if (p) {
+      const lines = [
+        `Pre-check (${data.mode || 'local'}): ${p.summary}`,
+        ...(p.score_capped_reason ? [`  Note: ${p.score_capped_reason}`] : []),
+        ...(data.warnings || []).map((w) => `  Warning: ${w}`),
+        ...(p.blockers || []).map((b) => `  BLOCKER: ${b}`),
+        ...(p.fixes || []).map((f) => `  Fix: ${f}`),
+      ];
+      return lines.join('\n');
     }
     return JSON.stringify(data, null, 2);
   }
@@ -749,6 +1127,14 @@ export async function runCli(argv = [], io = {}) {
   // 3 & 4. creator <@handle> | creator draft-link ...
   if (cmd === 'creator') {
     if (sub === 'draft-link') {
+      if (flags.token !== undefined) {
+        return emitError(EXIT_CODES.INVALID_ARGS, {
+          ok: false,
+          error: 'invalid_args',
+          message: 'Flag "--token" is not accepted on offline draft-link commands.',
+          hint: 'Never pass tokens when generating public onboarding links.',
+        });
+      }
       const built = buildCreatorDraftLink({
         platform: flags.platform,
         handle: flags.handle,
@@ -844,9 +1230,17 @@ export async function runCli(argv = [], io = {}) {
     return emitSuccess('pricing', calc);
   }
 
-  // 6 & 7. brand brief-link ... | brand creators search ...
+  // 6, 7, 8, 9, 10. brand brief-link | brand creators search | brand knowledge | brand strategy | brand precheck
   if (cmd === 'brand') {
     if (sub === 'brief-link') {
+      if (flags.token !== undefined) {
+        return emitError(EXIT_CODES.INVALID_ARGS, {
+          ok: false,
+          error: 'invalid_args',
+          message: 'Flag "--token" is not accepted on offline brief-link commands.',
+          hint: 'Never pass tokens when generating public brief links.',
+        });
+      }
       const built = buildBrandBriefLink({
         to: flags.to,
         what: flags.what,
@@ -872,73 +1266,35 @@ export async function runCli(argv = [], io = {}) {
       return emitSuccess('brand brief-link', built);
     }
 
-    if (sub === 'creators' && sub2 === 'search') {
-      if (flags.country !== undefined) {
-        const cc = String(flags.country).trim().toUpperCase();
-        if (!/^[A-Z]{2}$/.test(cc) || !COUNTRY_CODES.has(cc)) {
-          return emitError(EXIT_CODES.INVALID_ARGS, {
-            ok: false,
-            error: 'invalid_args',
-            message: `Invalid --country "${flags.country}".`,
-            hint: 'Pass a valid 2-letter ISO 3166-1 country code, for example --country US.',
-          });
-        }
-      }
-
-      const workspaceToken = String(env.LIVEFRAME_WORKSPACE_TOKEN || '').trim();
+    const callWorkspaceMcpTool = async (commandKey, toolName, rpcArguments, featureLabel, extraSuccess = {}) => {
+      const workspaceToken = resolveWorkspaceToken(flags, env);
       const mcpEndpoint = `${baseUrl}/api/workspace/mcp`;
       if (!workspaceToken) {
         return emitError(EXIT_CODES.WORKSPACE_REQUIRED, {
           ok: false,
           error: 'workspace_required',
-          message:
-            'Creator Directory search requires a LiveFrame Workspace subscription ($149 every 30 days plus 5%) and LIVEFRAME_WORKSPACE_TOKEN.',
+          message: `${featureLabel} requires a LiveFrame Workspace subscription ($149 every 30 days plus 5%) and LIVEFRAME_WORKSPACE_TOKEN (or LIVEFRAME_TOKEN / --token).`,
           upgrade_url: `${baseUrl}/pricing`,
+          connect_url: `${baseUrl}/connect/chatgpt`,
           mcp_endpoint: mcpEndpoint,
-          alternatives: {
-            pay_as_you_go: {
-              subscription_usd: 0,
-              fee_percent: 10,
-              brief_url: `${baseUrl}/?for=brands#ask`,
-              command: 'liveframe brand brief-link',
-              note: 'Zero upfront subscription: submit a brief and LiveFrame matches creators for you. Pay 10% only once both sides approve.',
-            },
-            known_creator: {
-              cost_usd: 0,
-              command: 'liveframe creator @handle --json',
-              note: 'Inspect any public creator profile for free when you already know their handle.',
-            },
-            workspace: {
-              subscription_usd: 149,
-              period_days: 30,
-              fee_percent: 5,
-              breakeven_video_spend_usd: 2980,
-              upgrade_url: `${baseUrl}/pricing`,
-              mcp_endpoint: mcpEndpoint,
-            },
-          },
         });
       }
-
-      const rpcArguments = {};
-      if (flags.niche) rpcArguments.niche = String(flags.niche).trim();
-      if (flags.country) rpcArguments.country = String(flags.country).trim().toUpperCase();
-      if (limitVal !== null) rpcArguments.limit = limitVal;
 
       const rpcBody = {
         jsonrpc: '2.0',
         id: 1,
         method: 'tools/call',
         params: {
-          name: 'search_creators',
+          name: toolName,
           arguments: rpcArguments,
         },
       };
 
       if (flags['dry-run']) {
-        return emitSuccess('brand creators search', {
+        return emitSuccess(commandKey, {
           ok: true,
           dry_run: true,
+          ...extraSuccess,
           mcp_endpoint: mcpEndpoint,
           request: {
             method: 'POST',
@@ -978,23 +1334,220 @@ export async function runCli(argv = [], io = {}) {
         const mapped = mapHttpFailure(response.status, body, response.headers, {
           baseUrl,
           workspaceContext: true,
-          fallbackMessage: `Workspace Creator Directory search failed with HTTP ${response.status}.`,
+          fallbackMessage: `${featureLabel} failed with HTTP ${response.status}.`,
         });
         return emitError(mapped.code, mapped.payload);
       }
 
-      return emitSuccess('brand creators search', {
+      if (body?.result?.isError) {
+        const errText = body.result.content?.[0]?.text || `${featureLabel} returned an error.`;
+        if (/workspace|subscription|upgrade|paid|funded|plan/i.test(errText)) {
+          return emitError(EXIT_CODES.WORKSPACE_REQUIRED, {
+            ok: false,
+            error: 'workspace_required',
+            message: errText,
+            upgrade_url: `${baseUrl}/pricing`,
+            mcp_endpoint: mcpEndpoint,
+          });
+        }
+        if (body.result._meta?.['mcp/www_authenticate'] || /connect your liveframe/i.test(errText)) {
+          return emitError(EXIT_CODES.AUTH_REQUIRED, {
+            ok: false,
+            error: 'auth_required',
+            message: errText,
+            connect_url: `${baseUrl}/connect/chatgpt`,
+            mcp_endpoint: mcpEndpoint,
+          });
+        }
+        return emitError(EXIT_CODES.ERROR, {
+          ok: false,
+          error: 'mcp_error',
+          message: errText,
+          mcp_endpoint: mcpEndpoint,
+        });
+      }
+
+      return emitSuccess(commandKey, {
         ok: true,
+        ...extraSuccess,
         mcp_endpoint: mcpEndpoint,
         result: body?.result ?? body,
       });
+    };
+
+    if (sub === 'knowledge') {
+      return callWorkspaceMcpTool('brand knowledge', 'brand_knowledge_get', {}, 'Brand Knowledge Hub');
+    }
+
+    if (sub === 'strategy') {
+      const rpcArguments = flags.refresh ? { refresh: true } : {};
+      return callWorkspaceMcpTool('brand strategy', 'brand_strategy_insights', rpcArguments, 'Brand Strategy Insights');
+    }
+
+    if (sub === 'precheck') {
+      const subjectKind = String(flags.kind ?? 'hook').trim().toLowerCase();
+      if (!['brief', 'hook', 'ad_variant'].includes(subjectKind)) {
+        return emitError(EXIT_CODES.INVALID_ARGS, {
+          ok: false,
+          error: 'invalid_args',
+          message: `Invalid --kind "${flags.kind}".`,
+          hint: 'Use --kind brief, hook, or ad_variant.',
+        });
+      }
+
+      const precheckArgs = { subject_kind: subjectKind };
+      setTrimmedArg(precheckArgs, 'title', flags.title);
+      setTrimmedArg(precheckArgs, 'hook', flags.hook);
+      setTrimmedArg(precheckArgs, 'headline', flags.headline);
+      setTrimmedArg(precheckArgs, 'body', flags.body);
+      setTrimmedArg(precheckArgs, 'cta', flags.cta);
+      setTrimmedArg(precheckArgs, 'platform', flags.platform);
+      setTrimmedArg(precheckArgs, 'deliverables', flags.deliverables);
+
+      const hasCopy = Boolean(
+        precheckArgs.title ||
+        precheckArgs.hook ||
+        precheckArgs.headline ||
+        precheckArgs.body ||
+        precheckArgs.cta ||
+        precheckArgs.deliverables
+      );
+      if (!hasCopy) {
+        return emitError(EXIT_CODES.INVALID_ARGS, {
+          ok: false,
+          error: 'invalid_args',
+          message: 'Provide at least one copy field to pre-check (--hook, --title, --headline, --body, --cta, or --deliverables).',
+          hint: 'Example: liveframe brand precheck --kind hook --hook "How we built this in 8 minutes" --cta "Try it today" --platform tiktok',
+        });
+      }
+
+      const workspaceToken = resolveWorkspaceToken(flags, env);
+      if (workspaceToken) {
+        const extraSuccess = { mode: 'workspace_mcp' };
+        if (flags.forbidden !== undefined && String(flags.forbidden).trim() !== '') {
+          extraSuccess.warnings = [
+            'Authenticated pre-check evaluates against your saved Brand Knowledge forbidden claims on LiveFrame, not the local --forbidden flag.',
+          ];
+        }
+        return callWorkspaceMcpTool(
+          'brand precheck',
+          'precheck_hook_or_brief',
+          precheckArgs,
+          'Brand Pre-Check',
+          extraSuccess
+        );
+      }
+
+      const forbiddenClaims = flags.forbidden
+        ? String(flags.forbidden)
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
+      const precheck = scoreHookAndBriefLocal(precheckArgs, forbiddenClaims);
+      return emitSuccess('brand precheck', {
+        ok: true,
+        mode: 'local',
+        dry_run: Boolean(flags['dry-run']),
+        subject_kind: subjectKind,
+        precheck,
+        notice: 'Checked locally with zero auth. Pass LIVEFRAME_WORKSPACE_TOKEN (or LIVEFRAME_TOKEN / --token) to also check against your saved Brand Knowledge Hub and paid ad rights.',
+      });
+    }
+
+    if (sub === 'creators' && sub2 === 'search') {
+      if (limitVal !== null && limitVal > 30) {
+        return emitError(EXIT_CODES.INVALID_ARGS, {
+          ok: false,
+          error: 'invalid_args',
+          message: `Invalid --limit "${flags.limit}" for brand creators search.`,
+          hint: 'Pass an integer between 1 and 30.',
+        });
+      }
+      if (flags.country !== undefined) {
+        const cc = String(flags.country).trim().toUpperCase();
+        if (!/^[A-Z]{2}$/.test(cc) || !COUNTRY_CODES.has(cc)) {
+          return emitError(EXIT_CODES.INVALID_ARGS, {
+            ok: false,
+            error: 'invalid_args',
+            message: `Invalid --country "${flags.country}".`,
+            hint: 'Pass a valid 2-letter ISO 3166-1 country code, for example --country US.',
+          });
+        }
+      }
+      if (flags.platform !== undefined) {
+        const p = String(flags.platform).trim().toLowerCase();
+        if (!Object.prototype.hasOwnProperty.call(PLATFORMS, p)) {
+          return emitError(EXIT_CODES.INVALID_ARGS, {
+            ok: false,
+            error: 'invalid_args',
+            message: `Unsupported --platform "${flags.platform}".`,
+            hint: `Allowed platforms: ${Object.keys(PLATFORMS).join(', ')}.`,
+          });
+        }
+      }
+
+      const workspaceToken = resolveWorkspaceToken(flags, env);
+      const mcpEndpoint = `${baseUrl}/api/workspace/mcp`;
+      if (!workspaceToken) {
+        return emitError(EXIT_CODES.WORKSPACE_REQUIRED, {
+          ok: false,
+          error: 'workspace_required',
+          message:
+            'Creator Directory search requires a LiveFrame Workspace subscription ($149 every 30 days plus 5%) and LIVEFRAME_WORKSPACE_TOKEN.',
+          upgrade_url: `${baseUrl}/pricing`,
+          mcp_endpoint: mcpEndpoint,
+          alternatives: {
+            pay_as_you_go: {
+              subscription_usd: 0,
+              fee_percent: 10,
+              brief_url: `${baseUrl}/?for=brands#ask`,
+              command: 'liveframe brand brief-link',
+              note: 'Zero upfront subscription: submit a brief and LiveFrame matches creators for you. Pay 10% only once both sides approve.',
+            },
+            known_creator: {
+              cost_usd: 0,
+              command: 'liveframe creator @handle --json',
+              note: 'Inspect any public creator profile for free when you already know their handle.',
+            },
+            workspace: {
+              subscription_usd: 149,
+              period_days: 30,
+              fee_percent: 5,
+              breakeven_video_spend_usd: 2980,
+              upgrade_url: `${baseUrl}/pricing`,
+              mcp_endpoint: mcpEndpoint,
+            },
+          },
+        });
+      }
+
+      const rpcArguments = {};
+      setTrimmedArg(rpcArguments, 'niche', flags.niche);
+      if (flags.country !== undefined) {
+        const cc = String(flags.country).trim().toUpperCase();
+        if (cc) rpcArguments.country = cc;
+      }
+      if (flags.platform !== undefined) {
+        const p = String(flags.platform).trim().toLowerCase();
+        if (p) rpcArguments.platform = p;
+      }
+      setTrimmedArg(rpcArguments, 'q', flags.search);
+      if (limitVal !== null) rpcArguments.limit = limitVal;
+
+      return callWorkspaceMcpTool(
+        'brand creators search',
+        'search_creators',
+        rpcArguments,
+        'Workspace Creator Directory search'
+      );
     }
 
     return emitError(EXIT_CODES.INVALID_ARGS, {
       ok: false,
       error: 'invalid_args',
       message: `Unknown brand subcommand "${[sub, sub2].filter(Boolean).join(' ')}".`,
-      hint: 'Use "liveframe brand brief-link ..." or "liveframe brand creators search ...".',
+      hint: 'Use "liveframe brand brief-link ...", "liveframe brand creators search ...", "liveframe brand knowledge", "liveframe brand strategy", or "liveframe brand precheck ...".',
     });
   }
 
